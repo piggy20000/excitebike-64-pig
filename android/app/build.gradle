@@ -45,8 +45,7 @@ android {
                     "-DZSTD_BUILD_PROGRAMS=OFF", \
                     "-DZSTD_BUILD_TESTS=OFF", \
                     "-DZSTD_BUILD_DICTBUILDER=OFF", \
-                    "-DRT64_HOST_FILE_TO_C=${hostFileToC}", \
-                    "-DEB_HOST_FILE_TO_C=${hostFileToC}"
+                    "-DRT64_HOST_FILE_TO_C=${hostFileToC}"
                 if (eb64NativeOptimized) {
                     cFlags '-O2', '-DNDEBUG'
                     cppFlags '-O2', '-DNDEBUG'

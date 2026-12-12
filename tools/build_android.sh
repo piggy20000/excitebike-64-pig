@@ -21,6 +21,8 @@ if [[ ! -f build-linux/build.ninja ]]; then
 fi
 ninja -C build-linux PatchesLib file_to_c
 
+# The SDK's cmake (3.31) and ninja, for the dependencies as for Gradle's own native build.
+export PATH="${ANDROID_HOME:-/opt/android-sdk}/cmake/3.31.6/bin:$PATH"
 bash scripts/setup_android_deps.sh
 
 : "${EB64_KEYSTORE:=$HOME/.eb64/excitebike64-release.jks}"

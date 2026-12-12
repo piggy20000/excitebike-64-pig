@@ -21,7 +21,10 @@
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
 
+// On Android SDL's activity loads libmain.so and calls SDL_main, which SDL_main.h makes of main below.
+#ifndef __ANDROID__
 #define SDL_MAIN_HANDLED
+#endif
 #ifdef _WIN32
 #include "SDL.h"
 #else
