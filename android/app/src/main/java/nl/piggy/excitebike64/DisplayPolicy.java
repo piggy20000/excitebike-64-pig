@@ -132,6 +132,11 @@ final class DisplayPolicy {
     }
 
     void requestHighRefreshRate() {
+        // On a TV (Android TV, the Shield) the output mode is the TV's: asking for the highest refresh rate there
+        // switches the HDMI mode (to 4K, or a rate the TV handles badly) while the game is open.
+        if (isTelevision()) {
+            return;
+        }
         Window window = activity.getWindow();
         if (window == null) {
             return;
@@ -197,5 +202,10 @@ final class DisplayPolicy {
 
         Log.i(TAG, "Requested display refresh rate " + bestRefreshRate + " Hz modeId=" + bestModeId);
         DeviceLog.append("Requested display refresh rate " + bestRefreshRate + " Hz modeId=" + bestModeId);
+    }
+
+    boolean isTelevision() {
+        android.app.UiModeManager uiMode = (android.app.UiModeManager) activity.getSystemService(android.content.Context.UI_MODE_SERVICE);
+        return uiMode != null && uiMode.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
     }
 }

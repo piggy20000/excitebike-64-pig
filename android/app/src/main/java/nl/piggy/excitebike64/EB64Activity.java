@@ -81,6 +81,7 @@ public class EB64Activity extends SDLActivity {
         displayPolicy.lockLandscape();
         displayPolicy.applyImmersiveFullscreen();
         displayPolicy.requestHighRefreshRate();
+        limitSurfaceTo1080p();
 
         nativeSetenv("APP_PROGRAM_PATH", programDir.getAbsolutePath());
         nativeSetenv("APP_FOLDER_PATH", appDataDir.getAbsolutePath());
@@ -94,6 +95,25 @@ public class EB64Activity extends SDLActivity {
         DeviceLog.append("APP_FOLDER_PATH=" + appDataDir.getAbsolutePath());
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // A 4K TV (a Shield on a 4K set) would give SDL's surface 3840x2160, and RT64's Auto resolution renders every
+    // framebuffer at that size: more than the Shield's GPU and its 3 GB shared with the system hold for long. The
+    // surface stays at most 1080 lines high and the display's scaler upscales it, at no cost to the game.
+    private void limitSurfaceTo1080p() {
+        try {
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+            int width = Math.max(metrics.widthPixels, metrics.heightPixels);
+            int height = Math.min(metrics.widthPixels, metrics.heightPixels);
+            if (height > 1080 && mSurface != null) {
+                int fixedWidth = Math.round(width * 1080.0f / height);
+                mSurface.getHolder().setFixedSize(fixedWidth, 1080);
+                DeviceLog.append("Surface limited to " + fixedWidth + "x1080 (display " + width + "x" + height + ")");
+            }
+        } catch (Exception e) {
+            DeviceLog.append("Could not limit the surface size", e);
+        }
     }
 
     @Override

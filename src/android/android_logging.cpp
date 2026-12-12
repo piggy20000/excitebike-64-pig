@@ -17,6 +17,9 @@
 #include <unwind.h>
 #include <cstdint>
 #include <initializer_list>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
 
 namespace {
 constexpr const char* kLogTag = "EB64Native";
@@ -151,6 +154,8 @@ void append_log(const char* format, ...) {
     std::vfprintf(file, format, args);
     va_end(args);
     std::fputc('\n', file);
+    std::fflush(file);
+    fsync(fileno(file));
     std::fclose(file);
 }
 
@@ -206,6 +211,46 @@ void write_crash_file(const char* message) {
 }
 }
 
+namespace {
+// Reads "<key> <number> kB" from a /proc file, in MB, or -1.
+long proc_value_mb(const char* path, const char* key) {
+    FILE* file = std::fopen(path, "r");
+    if (file == nullptr) {
+        return -1;
+    }
+    char line[256];
+    long result = -1;
+    const size_t key_length = std::strlen(key);
+    while (std::fgets(line, sizeof(line), file) != nullptr) {
+        if (std::strncmp(line, key, key_length) == 0) {
+            result = std::strtol(line + key_length, nullptr, 10) / 1024;
+            break;
+        }
+    }
+    std::fclose(file);
+    return result;
+}
+
+// Every 30 s the log gets the process's memory and the system's: a freeze that takes the whole device down (the
+// Shield needed its power pulled) leaves the trend before it in the log, flushed to storage each time.
+void start_health_log() {
+    static bool started = false;
+    if (started) {
+        return;
+    }
+    started = true;
+    std::thread([] {
+        for (int minutes_x2 = 1;; minutes_x2++) {
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            eb64::android::append_log("health %d s: rss %ld MB (file-backed %ld MB), system available %ld MB of %ld MB",
+                minutes_x2 * 30, proc_value_mb("/proc/self/status", "VmRSS:"),
+                proc_value_mb("/proc/self/status", "RssFile:"),
+                proc_value_mb("/proc/meminfo", "MemAvailable:"), proc_value_mb("/proc/meminfo", "MemTotal:"));
+        }
+    }).detach();
+}
+}
+
 extern "C" __attribute__((visibility("default"))) void Java_nl_piggy_excitebike64_EB64Activity_nativeSetLogPaths(
     JNIEnv* env,
     jclass,
@@ -227,6 +272,7 @@ extern "C" __attribute__((visibility("default"))) void Java_nl_piggy_excitebike6
     eb64::android::redirect_stdio_to_log();
     eb64::android::install_crash_handlers();
     eb64::android::append_log("Native log path ready");
+    start_health_log();
 }
 
 #endif
