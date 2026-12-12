@@ -20,6 +20,7 @@ per submodule, `<submodule>-<n>-<what>.patch`, numbered after that submodule's h
   surface as it comes and goes (`plume_set_android_surface_ready`), the program's assets from `APP_PROGRAM_PATH`, the
   launcher's ROM picker answered by the activity's Storage Access Framework picker, and the runtime's event loop at 4 ms.
   `plume` is rt64's own submodule, `lib/rt64/src/contrib/plume` (`apply.cmake`'s `eb_patch_dir`).
-- `RecompFrontend-0002-android-framerate.patch`: on Android the Graphics tab's Framerate is Original by default: the
-  drivers give plume no present timing, and RT64's frames interpolated to the display's rate flickered and juddered
-  on an Nvidia Shield.
+- `RecompFrontend-0002-android-defaults.patch`: on Android the Graphics tab's defaults are Framerate Original and
+  Resolution Original 2x. The drivers give plume no present timing, and RT64's frames interpolated to the display's
+  rate flickered and juddered on an Nvidia Shield; at the screen's resolution (1080p) the Shield stalled whole
+  minutes into play, races with several riders most of all, with memory to spare: by all signs its GPU overloaded.

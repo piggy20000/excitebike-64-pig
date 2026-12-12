@@ -29,8 +29,8 @@ android {
         // API 28 floor: bionic gains aligned_alloc (SlotMap needs it) at 28.
         minSdk 28
         targetSdk 36
-        versionCode 5
-        versionName '0.1.4'
+        versionCode 6
+        versionName '0.1.5'
 
         externalNativeBuild {
             cmake {
