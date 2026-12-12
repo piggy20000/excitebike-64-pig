@@ -60,7 +60,7 @@
 #endif
 
 #include "icon_bytes.h"
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include "window_icon_bmp.h"
 #endif
 
@@ -131,6 +131,10 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
 #elif defined(RT64_SDL_WINDOW_VULKAN)
     flags |= SDL_WINDOW_VULKAN;
 #endif
+#if defined(__ANDROID__)
+    // Android: the window is the whole screen (the TV's), whatever size is asked for.
+    flags |= SDL_WINDOW_FULLSCREEN;
+#endif
 
     window = SDL_CreateWindow(std::string{ eb::program_name }.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         window_width, window_height, flags);
@@ -138,7 +142,7 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
         exit_error("Failed to create window: %s\n", SDL_GetError());
     }
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     // On Windows SDL gives the window the executable's icon (icons/app.rc). Elsewhere the window has none until it is
     // given one: icons/icon.bmp, built in (CMakeLists.txt; tools/icon.py makes it).
     if (SDL_Surface* icon = SDL_LoadBMP_RW(SDL_RWFromConstMem(window_icon_bmp, (int)window_icon_bmp_size), 1)) {
@@ -330,7 +334,11 @@ void reset_audio(uint32_t output_freq) {
         .format = AUDIO_F32,
         .channels = (Uint8)output_channels,
         .silence = 0,
+#ifdef __ANDROID__
+        .samples = 0x400, // Android's audio paths (AAudio/OpenSL ES on a TV box) underrun on SDL's smaller buffers
+#else
         .samples = 0x100, // small, for the latency of SDL's own buffering
+#endif
         .padding = 0,
         .size = 0,
         .callback = nullptr,
@@ -352,6 +360,24 @@ void reset_audio(uint32_t output_freq) {
     output_sample_rate = output_freq;
     update_audio_converter();
 }
+
+#ifdef __ANDROID__
+// Android (src/android/android_lifecycle.cpp, from EB64Activity's onPause/onResume): the device is paused and emptied
+// while the app is in the background, or the AudioTrack starves and repeats its last buffer, a hiss on coming back.
+extern "C" void eb_audio_set_active(bool active) {
+    if (audio_device == 0) {
+        return;
+    }
+    if (active) {
+        SDL_ClearQueuedAudio(audio_device);
+        SDL_PauseAudioDevice(audio_device, 0);
+    }
+    else {
+        SDL_PauseAudioDevice(audio_device, 1);
+        SDL_ClearQueuedAudio(audio_device);
+    }
+}
+#endif
 
 // The RSP tasks the runtime runs itself: none, since the game mixes its sound on the CPU. Graphics tasks go to RT64.
 RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
@@ -521,7 +547,14 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-#if (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__)
+    // Android: the activity extracts assets/ and recompcontrollerdb.txt from the APK to APP_PROGRAM_PATH
+    // (EB64Activity), which RecompFrontend's get_program_path() returns; work from there too.
+    if (const char* program_path = getenv("APP_PROGRAM_PATH")) {
+        std::error_code ec;
+        std::filesystem::current_path(program_path, ec);
+    }
+#elif (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__)
     // RecompFrontend finds assets/ (and portable.txt) in the working directory, which a desktop launcher, a shortcut
     // or a shell elsewhere doesn't set to the release's folder: when assets/ isn't there, work from the program's own
     // folder. Without assets/ the launcher throws on its first frame and the program closes. A dev build run from the

@@ -107,7 +107,7 @@ void start_stack_dumps(double seconds) {
         }
     }).detach();
 }
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 #include <csignal>
 #include <cstdio>
 #include <cstring>

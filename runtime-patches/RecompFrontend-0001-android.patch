@@ -1,0 +1,314 @@
+diff --git a/recompinput/CMakeLists.txt b/recompinput/CMakeLists.txt
+index ff57d75..a737b0d 100644
+--- a/recompinput/CMakeLists.txt
++++ b/recompinput/CMakeLists.txt
+@@ -42,7 +42,7 @@ target_include_directories(recompinput PRIVATE
+ 
+ if (WIN32)
+     target_include_directories(recompinput PRIVATE ${sdl2_SOURCE_DIR}/include)
+-elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux")
++elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
+     target_include_directories(recompinput PRIVATE ${SDL2_INCLUDE_DIRS})
+ elseif (EMSCRIPTEN)
+     # Emscripten's port of SDL2.
+diff --git a/recompui/CMakeLists.txt b/recompui/CMakeLists.txt
+index dd78891..d6b2f7b 100644
+--- a/recompui/CMakeLists.txt
++++ b/recompui/CMakeLists.txt
+@@ -120,7 +120,7 @@ target_include_directories(recompui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include
+ 
+ if (WIN32)
+     target_include_directories(recompui PRIVATE ${sdl2_SOURCE_DIR}/include)
+-elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux")
++elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
+     target_include_directories(recompui PRIVATE ${SDL2_INCLUDE_DIRS})
+ elseif (EMSCRIPTEN)
+     # Emscripten's ports of SDL2 and FreeType (for RmlUi).
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+index 603418e..2481b56 100644
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -655,6 +655,15 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+         return;
+     }
+ 
++#ifdef __ANDROID__
++    // Deliver any parked SAF file dialog results here on the RT64 present
++    // thread (which owns the launcher/RmlUi state the callbacks mutate)
++    // instead of the thread the JNI result arrived on. Called before
++    // ui_state_mutex is taken, matching the lock-free context the callbacks
++    // previously ran in.
++    recompui::file::android_drain_pending_dialog_results();
++#endif
++
+     // Return to the launcher if no menu is open and the game isn't started.
+     if (!recompui::is_any_context_shown() && !ultramodern::is_game_started()) {
+         recompui::show_context(recompui::get_launcher_context_id(), "");
+@@ -786,9 +795,14 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+                 }
+                 else if (*await_stick_return && fabsf(axis_value) < 0.15f) {
+                     *await_stick_return = false;
+-                    // Stop pressing the current key if the axis that was released was the one triggering key presses.
+-                    int sdl_key = cont_axis_to_key(cur_event.caxis, axis_value);
+-                    if (sdl_key == latest_controller_key_pressed) {
++                    // Stop pressing the current key if the axis that was released
++                    // was the one triggering key presses. The release value's sign
++                    // is meaningless (a touch stick snaps straight to exactly 0,
++                    // which maps to DOWN/RIGHT), so match against BOTH directions
++                    // of this axis — otherwise an UP/LEFT repeat never clears.
++                    int key_pos = cont_axis_to_key(cur_event.caxis, 1.0f);
++                    int key_neg = cont_axis_to_key(cur_event.caxis, -1.0f);
++                    if (latest_controller_key_pressed == key_pos || latest_controller_key_pressed == key_neg) {
+                         latest_controller_key_pressed = SDLK_UNKNOWN;
+                     }
+                 }
+diff --git a/recompui/src/renderer/ui_renderer.cpp b/recompui/src/renderer/ui_renderer.cpp
+index 54e271b..1b1a946 100644
+--- a/recompui/src/renderer/ui_renderer.cpp
++++ b/recompui/src/renderer/ui_renderer.cpp
+@@ -618,6 +618,12 @@ public:
+                 if (uploaded_size_bytes > copy_buffer_size_) {
+                     copy_buffer_size_ = (uploaded_size_bytes * 3) / 2;
+                     copy_buffer_ = device_->createBuffer(plume::RenderBufferDesc::UploadBuffer(copy_buffer_size_));
++                    // An allocation failure would segfault on map() below; RmlUi treats false as texture handle 0.
++                    if (copy_buffer_ == nullptr) {
++                        fprintf(stderr, "recompui: upload buffer allocation failed (%u bytes)\n", copy_buffer_size_);
++                        copy_buffer_size_ = 0;
++                        return false;
++                    }
+                 }
+ 
+                 // Copy the source data into the upload buffer.
+@@ -665,6 +671,12 @@ public:
+             // Create a descriptor set with this texture in it.
+             std::unique_ptr<plume::RenderDescriptorSet> set = texture_set_builder_->create(device_);
+ 
++            if (set == nullptr) {
++                fprintf(stderr, "recompui: descriptor set allocation failed for a %dx%d texture (pool exhausted?)\n",
++                    source_dimensions.x, source_dimensions.y);
++                return false;
++            }
++
+             set->setTexture(gTexture_descriptor_index, texture.get(), plume::RenderTextureLayout::SHADER_READ);
+ 
+             textures_.emplace(texture_handle, TextureHandle{ std::move(texture), std::move(set), false });
+@@ -672,6 +684,8 @@ public:
+             return true;
+         }
+ 
++        fprintf(stderr, "recompui: createTexture failed for %dx%d — RmlUi will fall back to the reserved white texture\n",
++            source_dimensions.x, source_dimensions.y);
+         return false;
+     }
+ 
+diff --git a/recompui/src/util/file.cpp b/recompui/src/util/file.cpp
+index 098d3d1..24fdf3b 100644
+--- a/recompui/src/util/file.cpp
++++ b/recompui/src/util/file.cpp
+@@ -11,6 +11,12 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <iomanip>
++#include <mutex>
++
++#if defined(__ANDROID__)
++#include <jni.h>
++#include <SDL_system.h>
++#endif
+ 
+ #if defined(_WIN32)
+ #include <Shlobj.h>
+@@ -227,7 +233,16 @@ namespace recompui {
+     }
+ 
+     std::filesystem::path file::get_program_path() {
+-#if defined(__APPLE__)
++#if defined(__ANDROID__)
++        // Program assets are extracted from the APK by the activity, which
++        // exports their location. Must be checked before __linux__ (also
++        // defined on Android); an empty path here means assets fail to load
++        // and the UI init exits.
++        if (const char* program_path = std::getenv("APP_PROGRAM_PATH")) {
++            return std::filesystem::path{program_path};
++        }
++        return "";
++#elif defined(__APPLE__)
+         return file::apple::get_bundle_resource_directory();
+ #elif defined(__linux__) && defined(RECOMP_FLATPAK)
+         return "/app/bin";
+@@ -240,11 +255,134 @@ namespace recompui {
+         return file::get_program_path() / "assets" / asset;
+     }
+ 
++#ifdef __ANDROID__
++    // SAF pickers are asynchronous: the callback is parked here, the activity's
++    // static openFileDialog()/openModFileDialog() shows the picker, and the
++    // app's JNI result handler calls android_deliver_* to resolve it.
++    static std::mutex android_dialog_mutex;
++    static std::function<void(bool, const std::filesystem::path&)> android_dialog_callback;
++    static std::function<void(bool, const std::list<std::filesystem::path>&)> android_dialog_multiple_callback;
++
++    // Results are parked here by android_deliver_* (which runs on whatever
++    // thread the JNI call arrives on) and consumed on the UI render thread by
++    // android_drain_pending_dialog_results(), since the callbacks mutate
++    // launcher/RmlUi state owned by that thread.
++    static bool android_dialog_result_pending = false;
++    static bool android_dialog_result_success = false;
++    static std::filesystem::path android_dialog_result_path;
++    static bool android_dialog_multiple_result_pending = false;
++    static bool android_dialog_multiple_result_success = false;
++    static std::list<std::filesystem::path> android_dialog_multiple_result_paths;
++
++    static bool android_launch_file_dialog(const char* method_name) {
++        JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
++        jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
++        if (env == nullptr || activity == nullptr) {
++            if (env != nullptr && activity != nullptr) {
++                env->DeleteLocalRef(activity);
++            }
++            return false;
++        }
++
++        jclass activity_class = env->GetObjectClass(activity);
++        jmethodID open_method = activity_class != nullptr
++            ? env->GetStaticMethodID(activity_class, method_name, "()V")
++            : nullptr;
++        if (open_method == nullptr && env->ExceptionCheck()) {
++            // GetStaticMethodID leaves a pending NoSuchMethodError.
++            env->ExceptionDescribe();
++            env->ExceptionClear();
++        }
++        bool ok = false;
++        if (open_method != nullptr) {
++            env->CallStaticVoidMethod(activity_class, open_method);
++            ok = !env->ExceptionCheck();
++            if (!ok) {
++                env->ExceptionDescribe();
++                env->ExceptionClear();
++            }
++        }
++        if (activity_class != nullptr) {
++            env->DeleteLocalRef(activity_class);
++        }
++        env->DeleteLocalRef(activity);
++        return ok;
++    }
++
++    void file::android_deliver_file_dialog_result(bool success, const char* path) {
++        std::lock_guard lock(android_dialog_mutex);
++        android_dialog_result_success = success && path != nullptr;
++        android_dialog_result_path = path != nullptr ? std::filesystem::path{path} : std::filesystem::path{};
++        android_dialog_result_pending = true;
++    }
++
++    void file::android_deliver_file_dialog_multiple_result(bool success, const char* const* paths, size_t path_count) {
++        std::list<std::filesystem::path> path_list;
++        for (size_t i = 0; i < path_count; i++) {
++            if (paths[i] != nullptr) {
++                path_list.emplace_back(paths[i]);
++            }
++        }
++
++        std::lock_guard lock(android_dialog_mutex);
++        android_dialog_multiple_result_success = success && !path_list.empty();
++        android_dialog_multiple_result_paths = std::move(path_list);
++        android_dialog_multiple_result_pending = true;
++    }
++
++    void file::android_drain_pending_dialog_results() {
++        std::function<void(bool, const std::filesystem::path&)> callback;
++        bool success = false;
++        std::filesystem::path path;
++        std::function<void(bool, const std::list<std::filesystem::path>&)> multiple_callback;
++        bool multiple_success = false;
++        std::list<std::filesystem::path> multiple_paths;
++        {
++            std::lock_guard lock(android_dialog_mutex);
++            if (android_dialog_result_pending) {
++                android_dialog_result_pending = false;
++                callback = std::move(android_dialog_callback);
++                android_dialog_callback = {};
++                success = android_dialog_result_success;
++                path = std::move(android_dialog_result_path);
++                android_dialog_result_path.clear();
++            }
++            if (android_dialog_multiple_result_pending) {
++                android_dialog_multiple_result_pending = false;
++                multiple_callback = std::move(android_dialog_multiple_callback);
++                android_dialog_multiple_callback = {};
++                multiple_success = android_dialog_multiple_result_success;
++                multiple_paths = std::move(android_dialog_multiple_result_paths);
++                android_dialog_multiple_result_paths.clear();
++            }
++        }
++        // Run the callbacks outside the lock; they may open another dialog.
++        if (callback) {
++            callback(success, path);
++        }
++        if (multiple_callback) {
++            multiple_callback(multiple_success, multiple_paths);
++        }
++    }
++#endif
++
+     void file::open_file_dialog(std::function<void(bool success, const std::filesystem::path& path)> callback) {
+ #ifdef __APPLE__
+         file::apple::dispatch_on_ui_thread([callback]() {
+             perform_file_dialog_operation(callback);
+         });
++#elif defined(__ANDROID__)
++        {
++            std::lock_guard lock(android_dialog_mutex);
++            if (android_dialog_callback) {
++                callback(false, {});
++                return;
++            }
++            android_dialog_callback = std::move(callback);
++        }
++        if (!android_launch_file_dialog("openFileDialog")) {
++            android_deliver_file_dialog_result(false, nullptr);
++        }
+ #else
+         perform_file_dialog_operation(callback);
+ #endif
+@@ -255,6 +393,18 @@ namespace recompui {
+         file::apple::dispatch_on_ui_thread([callback]() {
+             perform_file_dialog_operation_multiple(callback);
+         });
++#elif defined(__ANDROID__)
++        {
++            std::lock_guard lock(android_dialog_mutex);
++            if (android_dialog_multiple_callback) {
++                callback(false, {});
++                return;
++            }
++            android_dialog_multiple_callback = std::move(callback);
++        }
++        if (!android_launch_file_dialog("openModFileDialog")) {
++            android_deliver_file_dialog_multiple_result(false, nullptr, 0);
++        }
+ #else
+         perform_file_dialog_operation_multiple(callback);
+ #endif
+diff --git a/recompui/src/util/file.h b/recompui/src/util/file.h
+index 2f224aa..1d8abc9 100644
+--- a/recompui/src/util/file.h
++++ b/recompui/src/util/file.h
+@@ -15,6 +15,17 @@ namespace recompui {
+         void open_file_dialog(std::function<void(bool success, const std::filesystem::path& path)> callback);
+         void open_file_dialog_multiple(std::function<void(bool success, const std::list<std::filesystem::path>& paths)> callback);
+         void show_error_message_box(const char *title, const char *message);
++
++        // Android: file dialogs are asynchronous (Storage Access Framework).
++        // open_file_dialog stores the callback and asks the activity to show a
++        // picker; the app's JNI layer delivers the outcome through these.
++        #ifdef __ANDROID__
++        void android_deliver_file_dialog_result(bool success, const char* path);
++        void android_deliver_file_dialog_multiple_result(bool success, const char* const* paths, size_t path_count);
++        // Delivery is deferred: android_deliver_* only parks the result; the
++        // UI render thread runs the stored callback via this per-frame drain.
++        void android_drain_pending_dialog_results();
++        #endif
+     
+         // Apple specific methods that usually require Objective-C. Implemented in support_apple.mm.
+         #ifdef __APPLE__

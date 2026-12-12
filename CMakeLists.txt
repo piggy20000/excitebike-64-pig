@@ -182,6 +182,14 @@ endif()
 include(${CMAKE_SOURCE_DIR}/runtime-patches/apply.cmake)
 eb_apply_patches()
 
+# Android (android/, the Gradle build of the APK, docs/android.md): nativefiledialog has no Android backend, so a stub
+# nfd stands in before rt64's CMake would add the real one (it skips that when a target named nfd exists). The ROM is
+# picked through the activity's Storage Access Framework picker instead (src/android/android_file_dialog.cpp).
+if (ANDROID AND NOT TARGET nfd)
+    add_library(nfd STATIC ${CMAKE_SOURCE_DIR}/src/android/nfd_android_stub.cpp)
+    target_include_directories(nfd PUBLIC ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/nativefiledialog-extended/src/include)
+endif()
+
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/rt64 ${CMAKE_BINARY_DIR}/rt64)
 
 set(BUILD_SHARED_LIBS OFF)
@@ -249,6 +257,9 @@ if (EB_PATCHES)
         ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c
     )
 
+    # The Android build (cross-compiled from Gradle) takes RecompiledPatches/ as a desktop build on the same checkout
+    # wrote it: making the patches needs the host's MIPS clang, make and N64Recomp.
+    if (NOT ANDROID)
     # make is incremental, so this runs every build and relinks only when a patch source changed.
     add_custom_target(PatchesBin
         COMMAND ${CMAKE_COMMAND} -E env CC=${PATCHES_C_COMPILER} LD=${PATCHES_LD} make
@@ -283,9 +294,16 @@ if (EB_PATCHES)
             ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.h
         DEPENDS ${CMAKE_SOURCE_DIR}/patches/patches.bin
     )
+    endif()
 endif()
 
-add_executable(Excitebike64Recompiled)
+# Android: SDLActivity loads the game as libmain.so and calls its SDL_main (SDL_main.h renames main).
+if (ANDROID)
+    add_library(Excitebike64Recompiled SHARED)
+    set_target_properties(Excitebike64Recompiled PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(Excitebike64Recompiled)
+endif()
 
 target_sources(Excitebike64Recompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/main/main.cpp
@@ -335,7 +353,7 @@ target_include_directories(Excitebike64Recompiled PRIVATE
 
 # The launcher's thumbnail (icons/512.png, drawn by tools/icon.py from icons/icon.svg): no art from the game.
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.c ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.h
-    COMMAND file_to_c ${CMAKE_SOURCE_DIR}/icons/512.png icon_bytes ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.c ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.h
+    COMMAND ${RT64_HOST_FILE_TO_C} ${CMAKE_SOURCE_DIR}/icons/512.png icon_bytes ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.c ${CMAKE_CURRENT_BINARY_DIR}/icon_bytes.h
     DEPENDS ${CMAKE_SOURCE_DIR}/icons/512.png
 )
 
@@ -414,7 +432,24 @@ if (APPLE)
     target_link_libraries(Excitebike64Recompiled PRIVATE ${CMAKE_DL_LIBS} Threads::Threads SDL2::SDL2)
 endif()
 
-if (CMAKE_SYSTEM_NAME MATCHES "Linux")
+if (ANDROID)
+    # SDL2 and FreeType built for arm64-v8a by scripts/setup_android_deps.sh, passed in by android/app/build.gradle.
+    find_package(SDL2 REQUIRED CONFIG)
+    add_compile_definitions("PLUME_SDL_VULKAN_ENABLED")
+    add_compile_definitions("RT64_SDL_WINDOW_VULKAN")
+    target_include_directories(Excitebike64Recompiled PRIVATE ${SDL2_INCLUDE_DIRS})
+    find_package(Freetype REQUIRED)
+    target_link_libraries(Excitebike64Recompiled PRIVATE ${FREETYPE_LIBRARIES} SDL2::SDL2)
+    target_sources(Excitebike64Recompiled PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/android/android_lifecycle.cpp
+        ${CMAKE_SOURCE_DIR}/src/android/android_logging.cpp
+        ${CMAKE_SOURCE_DIR}/src/android/android_file_dialog.cpp
+    )
+    set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
+    set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+    find_package(Threads REQUIRED)
+    target_link_libraries(Excitebike64Recompiled PRIVATE ${CMAKE_DL_LIBS} Threads::Threads android log)
+elseif (CMAKE_SYSTEM_NAME MATCHES "Linux")
     find_package(SDL2 REQUIRED)
     add_compile_definitions("PLUME_SDL_VULKAN_ENABLED")
     add_compile_definitions("RT64_SDL_WINDOW_VULKAN")

@@ -12,3 +12,11 @@ per submodule, `<submodule>-<n>-<what>.patch`, numbered after that submodule's h
   sooner or later than the one before stays on the screen as long. On Windows each slot sits in the middle of a
   refresh as DWM times them, and a frame drawn late moves the slots after it rather than being followed by a short one
   (#112, at 120 Hz: 33-103 frames of a race's first 25 s held 42 ms beside 25, 5-12 now).
+- `rt64-0003-android.patch`, `plume-0001-android.patch`, `N64ModernRuntime-0001-android.patch`,
+  `RecompFrontend-0001-android.patch`: the Android build (docs/android.md), carried over from Harvest Moon 64:
+  Recompiled's Android port (its `submodule-patches/`, GPL-3.0) without its second-screen display. A window covering the
+  whole display and the app's own data folder (`APP_FOLDER_PATH`), DXC and file_to_c run on the build host when
+  cross-compiling, a texture cache of 1024 descriptors on Android, plume's Vulkan swap chain following the Android
+  surface as it comes and goes (`plume_set_android_surface_ready`), the program's assets from `APP_PROGRAM_PATH`, the
+  launcher's ROM picker answered by the activity's Storage Access Framework picker, and the runtime's event loop at 4 ms.
+  `plume` is rt64's own submodule, `lib/rt64/src/contrib/plume` (`apply.cmake`'s `eb_patch_dir`).

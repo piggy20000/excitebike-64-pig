@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- No storage permissions: all data lives in getExternalFilesDir(null)
+         (Android/data/<package>/files), which needs none. ROM import goes
+         through the Storage Access Framework picker. -->
+
+    <!-- Android TV (Nvidia Shield): no touchscreen required, gamepad supported,
+         shown on the TV home screen through LEANBACK_LAUNCHER + banner. -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
+        android:isGame="true"
+        android:appCategory="game"
+        android:label="Excitebike 64">
+        <activity
+            android:name="nl.piggy.excitebike64.EB64Activity"
+            android:configChanges="density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="true"
+            android:hardwareAccelerated="true"
+            android:label="Excitebike 64"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/EB64Theme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

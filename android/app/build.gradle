@@ -1,0 +1,156 @@
+plugins {
+    id 'com.android.application'
+}
+
+final String androidSdk = System.getenv('ANDROID_HOME') ?: '/opt/android-sdk'
+// NDK version lives in gradle.properties (eb64.ndkVersion) so the shell
+// scripts can read the same value instead of hardcoding it.
+final String eb64NdkVersion = (project.findProperty('eb64.ndkVersion') ?: '29.0.14206865').toString()
+final String androidNdk = System.getenv('ANDROID_NDK_HOME') ?: "${androidSdk}/ndk/${eb64NdkVersion}"
+final String sdl2Prefix = System.getenv('EB64_ANDROID_SDL2_PREFIX') ?: "${rootProject.projectDir}/../build-android-deps/SDL2"
+final String freetypePrefix = System.getenv('EB64_ANDROID_FREETYPE_PREFIX') ?: "${rootProject.projectDir}/../build-android-deps/freetype"
+final String hostFileToC = System.getenv('EB64_ANDROID_FILE_TO_C') ?: "${rootProject.projectDir}/../build-linux/file_to_c"
+final boolean eb64NativeOptimized = (project.findProperty('eb64NativeOptimized') ?: 'true').toString().toBoolean()
+final String eb64ApplicationId = (project.findProperty('eb64ApplicationId') ?: 'nl.piggy.excitebike64').toString()
+final String androidKeystorePath = (project.findProperty('ANDROID_KEYSTORE_PATH') ?: System.getenv('ANDROID_KEYSTORE_PATH') ?: '').toString()
+final String androidKeystorePassword = (project.findProperty('ANDROID_KEYSTORE_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: '').toString()
+final String androidKeyAlias = (project.findProperty('ANDROID_KEY_ALIAS') ?: System.getenv('ANDROID_KEY_ALIAS') ?: '').toString()
+final String androidKeyPassword = (project.findProperty('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEY_PASSWORD') ?: '').toString()
+final boolean hasAndroidReleaseSigning = androidKeystorePath && androidKeystorePassword && androidKeyAlias && androidKeyPassword
+final File generatedJniLibsDir = layout.buildDirectory.dir('generated/jniLibs').get().asFile
+final File generatedProgramAssetsDir = layout.buildDirectory.dir('generated/programAssets').get().asFile
+
+android {
+    namespace 'nl.piggy.excitebike64'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId eb64ApplicationId
+        // API 28 floor: bionic gains aligned_alloc (SlotMap needs it) at 28.
+        minSdk 28
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+
+        externalNativeBuild {
+            cmake {
+                abiFilters 'arm64-v8a'
+                targets 'Excitebike64Recompiled'
+                arguments \
+                    "-DANDROID_PLATFORM=android-28", \
+                    "-DSDL2_DIR=${sdl2Prefix}/lib/cmake/SDL2", \
+                    "-DCMAKE_PREFIX_PATH=${sdl2Prefix};${freetypePrefix}", \
+                    "-DFREETYPE_LIBRARY=${freetypePrefix}/lib/libfreetype.a", \
+                    "-DFREETYPE_INCLUDE_DIRS=${freetypePrefix}/include/freetype2", \
+                    "-DZSTD_BUILD_PROGRAMS=OFF", \
+                    "-DZSTD_BUILD_TESTS=OFF", \
+                    "-DZSTD_BUILD_DICTBUILDER=OFF", \
+                    "-DRT64_HOST_FILE_TO_C=${hostFileToC}", \
+                    "-DEB_HOST_FILE_TO_C=${hostFileToC}"
+                if (eb64NativeOptimized) {
+                    cFlags '-O2', '-DNDEBUG'
+                    cppFlags '-O2', '-DNDEBUG'
+                }
+            }
+        }
+    }
+
+    ndkVersion eb64NdkVersion
+
+    signingConfigs {
+        if (hasAndroidReleaseSigning) {
+            release {
+                storeFile file(androidKeystorePath)
+                storePassword androidKeystorePassword
+                keyAlias androidKeyAlias
+                keyPassword androidKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            debuggable false
+            jniDebuggable false
+            if (hasAndroidReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../../CMakeLists.txt')
+            version '3.31.6'
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = [generatedJniLibsDir]
+            assets.srcDirs = [generatedProgramAssetsDir]
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+}
+
+void requirePath(File path, String message) {
+    if (!path.exists()) {
+        throw new GradleException("${message}: ${path}")
+    }
+}
+
+tasks.register('validateAndroidBuildEnvironment') {
+    group = 'verification'
+    description = 'Fail fast when the Android SDK/NDK or native dependency prefixes are missing.'
+    doLast {
+        requirePath(file(androidSdk), 'ANDROID_HOME does not point at an Android SDK')
+        requirePath(file(androidNdk), "ANDROID_NDK_HOME does not point at the required Android NDK ${eb64NdkVersion}")
+        requirePath(new File(androidNdk, 'build/cmake/android.toolchain.cmake'), 'Android NDK toolchain file is missing')
+        requirePath(new File(sdl2Prefix, 'lib/cmake/SDL2'), 'EB64_ANDROID_SDL2_PREFIX is missing SDL2 CMake config')
+        requirePath(new File(sdl2Prefix, 'lib/libSDL2.so'), 'EB64_ANDROID_SDL2_PREFIX is missing libSDL2.so for packaging')
+
+        requirePath(new File(rootProject.projectDir.parentFile, 'RecompiledFuncs'), 'Runtime APK builds need generated RecompiledFuncs sources')
+        requirePath(new File(rootProject.projectDir.parentFile, 'RecompiledPatches/patches.c'), 'Runtime APK builds need generated RecompiledPatches/patches.c')
+        requirePath(new File(rootProject.projectDir.parentFile, 'RecompiledPatches/patches_bin.c'), 'Runtime APK builds need generated RecompiledPatches/patches_bin.c')
+        requirePath(file(hostFileToC), 'EB64_ANDROID_FILE_TO_C does not point at a host file_to_c helper')
+        requirePath(new File(freetypePrefix, 'include/freetype2'), 'EB64_ANDROID_FREETYPE_PREFIX is missing Freetype headers')
+        requirePath(new File(freetypePrefix, 'lib/libfreetype.a'), 'EB64_ANDROID_FREETYPE_PREFIX is missing static Freetype library')
+    }
+}
+
+tasks.register('copySdl2JniLib', Copy) {
+    dependsOn tasks.named('validateAndroidBuildEnvironment')
+    from("${sdl2Prefix}/lib/libSDL2.so")
+    into(new File(generatedJniLibsDir, 'arm64-v8a'))
+}
+
+// Sync, not Copy with a doFirst that wipes the destination: the wipe forced
+// every execution to re-copy all ~4.3 MB of program assets (and deleting the
+// declared output dir from a task action is what keeps Gradle from trusting
+// the up-to-date check, so the re-copy, re-merge and re-package happened even
+// on Java-only edits). Sync removes stale destination files itself, so the end
+// state is identical while unchanged files are left alone and the task can be
+// skipped outright. Nothing else writes into generatedProgramAssetsDir — it is
+// build/generated/programAssets, wired in only as this module's assets srcDir
+// — so Sync's pruning can never take out a file another task produced.
+tasks.register('copyProgramAssets', Sync) {
+    dependsOn tasks.named('validateAndroidBuildEnvironment')
+    from('../../assets') {
+        into('program/assets')
+    }
+    from('../../recompcontrollerdb.txt') {
+        into('program')
+    }
+    into(generatedProgramAssetsDir)
+}
+
+tasks.named('preBuild') {
+    dependsOn tasks.named('copySdl2JniLib')
+    dependsOn tasks.named('copyProgramAssets')
+}

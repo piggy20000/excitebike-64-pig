@@ -1,0 +1,18 @@
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+index f5df252..5bfc6c6 100644
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -1089,7 +1089,13 @@ void recomp::start(const recomp::Configuration& cfg) {
+     parse_cli(cfg.argc, cfg.argv);
+ 
+     while (!exited) {
++#if defined(__ANDROID__)
++        // A 1ms poll is a pointless 1kHz wakeup on Android; input events still
++        // arrive through SDL's own queue, this only paces the polling loop.
++        ultramodern::sleep_milliseconds(4);
++#else
+         ultramodern::sleep_milliseconds(1);
++#endif
+         if (gfx_callbacks.update_gfx != nullptr) {
+             gfx_callbacks.update_gfx(gfx_data);
+         }
