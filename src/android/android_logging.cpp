@@ -11,6 +11,12 @@
 #include <jni.h>
 #include <signal.h>
 #include <unistd.h>
+#include <dlfcn.h>
+#include <sys/prctl.h>
+#include <ucontext.h>
+#include <unwind.h>
+#include <cstdint>
+#include <initializer_list>
 
 namespace {
 constexpr const char* kLogTag = "EB64Native";
@@ -45,10 +51,69 @@ void write_all(int fd, const char* text) {
     }
 }
 
-void signal_handler(int signal_number) {
-    char message[128];
-    std::snprintf(message, sizeof(message), "Native crash signal %d", signal_number);
-    eb64::android::write_crash_file(message);
+// The frames of a crash, from the signal's own context: the faulting pc and lr first (an unwinder may not get past
+// recompiled code without frame info), then what _Unwind_Backtrace finds from the handler. Each as <module>+<offset>,
+// for llvm-symbolizer on the unstripped libmain.so of the same build.
+struct UnwindState {
+    char* out;
+    size_t size;
+    size_t used;
+    int depth;
+};
+
+void append_frame(char* out, size_t size, size_t& used, const char* label, uintptr_t pc) {
+    Dl_info info{};
+    if (pc != 0 && dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname != nullptr) {
+        const char* base = std::strrchr(info.dli_fname, '/');
+        used += std::snprintf(out + used, used < size ? size - used : 0, "  %s %s+0x%lx (%s)\n", label,
+            base != nullptr ? base + 1 : info.dli_fname, (unsigned long)(pc - reinterpret_cast<uintptr_t>(info.dli_fbase)),
+            info.dli_sname != nullptr ? info.dli_sname : "?");
+    }
+    else {
+        used += std::snprintf(out + used, used < size ? size - used : 0, "  %s 0x%lx\n", label, (unsigned long)pc);
+    }
+}
+
+_Unwind_Reason_Code unwind_frame(struct _Unwind_Context* context, void* arg) {
+    UnwindState* state = static_cast<UnwindState*>(arg);
+    uintptr_t pc = _Unwind_GetIP(context);
+    if (pc == 0 || state->depth >= 48 || state->used >= state->size - 128) {
+        return _URC_END_OF_STACK;
+    }
+    char label[16];
+    std::snprintf(label, sizeof(label), "#%02d", state->depth++);
+    append_frame(state->out, state->size, state->used, label, pc);
+    return _URC_NO_REASON;
+}
+
+char crash_text[16384];
+
+void signal_handler(int signal_number, siginfo_t* info, void* ucontext_raw) {
+    size_t used = 0;
+    char thread_name[32] = {};
+    prctl(PR_GET_NAME, thread_name, 0, 0, 0);
+    used += std::snprintf(crash_text + used, sizeof(crash_text) - used,
+        "Native crash signal %d (%s) code %d at address %p, thread %d '%s'\n", signal_number, strsignal(signal_number),
+        info != nullptr ? info->si_code : 0, info != nullptr ? info->si_addr : nullptr, (int)gettid(), thread_name);
+#if defined(__aarch64__)
+    if (ucontext_raw != nullptr) {
+        const ucontext_t* uc = static_cast<const ucontext_t*>(ucontext_raw);
+        append_frame(crash_text, sizeof(crash_text), used, "pc ", (uintptr_t)uc->uc_mcontext.pc);
+        append_frame(crash_text, sizeof(crash_text), used, "lr ", (uintptr_t)uc->uc_mcontext.regs[30]);
+        used += std::snprintf(crash_text + used, sizeof(crash_text) - used, "  sp 0x%lx fp 0x%lx\n",
+            (unsigned long)uc->uc_mcontext.sp, (unsigned long)uc->uc_mcontext.regs[29]);
+        for (int r = 0; r < 31 && used < sizeof(crash_text) - 64; r++) {
+            used += std::snprintf(crash_text + used, sizeof(crash_text) - used, "  x%-2d 0x%016lx%s", r,
+                (unsigned long)uc->uc_mcontext.regs[r], (r % 3 == 2) ? "\n" : "");
+        }
+        used += std::snprintf(crash_text + used, sizeof(crash_text) - used, "\n");
+    }
+#endif
+    used += std::snprintf(crash_text + used, sizeof(crash_text) - used, "backtrace:\n");
+    UnwindState state{ crash_text, sizeof(crash_text), used, 0 };
+    _Unwind_Backtrace(unwind_frame, &state);
+    eb64::android::write_crash_file(crash_text);
+    __android_log_write(ANDROID_LOG_FATAL, kLogTag, crash_text);
     signal(signal_number, SIG_DFL);
     raise(signal_number);
 }
@@ -96,11 +161,19 @@ void install_crash_handlers() {
     crash_handlers_installed = true;
 
     std::set_terminate(terminate_handler);
-    signal(SIGABRT, signal_handler);
-    signal(SIGBUS, signal_handler);
-    signal(SIGFPE, signal_handler);
-    signal(SIGILL, signal_handler);
-    signal(SIGSEGV, signal_handler);
+    // On a stack of its own, so a stack overflow's crash is reported too.
+    static char alt_stack[1 << 16];
+    stack_t ss{};
+    ss.ss_sp = alt_stack;
+    ss.ss_size = sizeof(alt_stack);
+    sigaltstack(&ss, nullptr);
+    struct sigaction sa{};
+    sa.sa_sigaction = signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : { SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV }) {
+        sigaction(sig, &sa, nullptr);
+    }
 }
 
 void redirect_stdio_to_log() {
@@ -126,7 +199,7 @@ void write_crash_file(const char* message) {
         return;
     }
 
-    write_all(fd, "Harvest Moon 64: Recompiled Android crash\n");
+    write_all(fd, "Excitebike 64: Recompiled Android crash\n");
     write_all(fd, message);
     write_all(fd, "\n");
     close(fd);

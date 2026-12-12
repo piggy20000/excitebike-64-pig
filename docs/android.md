@@ -17,7 +17,10 @@ Android activity.
   otherwise take player 1's port; a remote's D-pad still drives the menus as arrow keys.
 - `src/android/`: the JNI side of the activity (surface, sound, file picker, the log in
   `Android/data/nl.piggy.excitebike64/files/Excitebike64.log`) and a stub nativefiledialog.
-- `CMakeLists.txt`'s `ANDROID` branches: the game as `libmain.so`, RecompiledPatches/ as the desktop build wrote it.
+- `CMakeLists.txt`'s `ANDROID` branches: the game as `libmain.so`, RecompiledPatches/ as the desktop build wrote it,
+  and RT64 binding textures per draw (`RT64_PER_DRAW_TEXTURES`), not through one array of the whole texture cache.
+- A crash writes `Excitebike64_crash.txt` beside the log: the signal, the thread, the registers and the frames as
+  `libmain.so+<offset>`, for `llvm-symbolizer` on the unstripped `libmain.so` of the same build.
 - `runtime-patches/*-android.patch`: the changes to rt64, plume, N64ModernRuntime and RecompFrontend (its README).
 - Credit: the Android layer follows Harvest Moon 64: Recompiled's Android port (igawa6/HarvestMoon64Recomp, GPL-3.0).
 

@@ -185,6 +185,12 @@ eb_apply_patches()
 # Android (android/, the Gradle build of the APK, docs/android.md): nativefiledialog has no Android backend, so a stub
 # nfd stands in before rt64's CMake would add the real one (it skips that when a target named nfd exists). The ROM is
 # picked through the activity's Storage Access Framework picker instead (src/android/android_file_dialog.cpp).
+# On Android RT64 binds each draw's textures in a set of its own (RT64_PER_DRAW_TEXTURES, as on WebGPU) instead of
+# indexing one array of the whole texture cache: Android drivers take such an array only at a fixed size, and the
+# game's texture cache outgrew 1024 within its first seconds, the write past the array's end crashing the GPU thread.
+if (ANDROID)
+    set(RT64_PER_DRAW_TEXTURES ON CACHE BOOL "" FORCE)
+endif()
 if (ANDROID AND NOT TARGET nfd)
     add_library(nfd STATIC ${CMAKE_SOURCE_DIR}/src/android/nfd_android_stub.cpp)
     target_include_directories(nfd PUBLIC ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/nativefiledialog-extended/src/include)
