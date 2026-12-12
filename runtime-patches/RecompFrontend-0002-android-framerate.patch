@@ -1,0 +1,17 @@
+--- a/recompui/src/config/ui_config_tab_graphics.cpp
++++ b/recompui/src/config/ui_config_tab_graphics.cpp
+@@ -324,7 +324,14 @@
+                 "Framerate",
+                 get_framerate_text(60),
+                 refresh_rate_options,
++#ifdef __ANDROID__
++                // Android drivers give plume no present timing (no present wait or display timing on the Shield's
++                // or most phones'), and the frames RT64 interpolates to the display's rate were paced unevenly: the
++                // picture flickered and juddered. The game's own rate is steady.
++                ultramodern::renderer::RefreshRate::Original
++#else
+                 ultramodern::renderer::RefreshRate::Display
++#endif
+             );
+ 
+             config.add_number_option(
