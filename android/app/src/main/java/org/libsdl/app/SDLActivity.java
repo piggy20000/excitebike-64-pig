@@ -1344,6 +1344,12 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // SOURCE_JOYSTICK, while its key events arrive from the keyboard source
         // So, retrieve the device itself and check all of its sources
         if (SDLControllerManager.isDeviceSDLJoystick(deviceId)) {
+            // Excitebike 64: each key a controller sends, as Android gives it, to the log (a held A was seen to be
+            // released whenever another button changed, on a Stadia controller on a Shield).
+            nl.piggy.excitebike64.EB64Activity.logInput("key " + KeyEvent.keyCodeToString(keyCode)
+                + " action=" + event.getAction() + " flags=0x" + Integer.toHexString(event.getFlags())
+                + " repeat=" + event.getRepeatCount() + " scan=" + event.getScanCode()
+                + " t=" + event.getEventTime() + " dev=" + deviceId + " src=0x" + Integer.toHexString(source));
             // Note that we process events with specific key codes here
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (SDLControllerManager.onNativePadDown(deviceId, keyCode) == 0) {

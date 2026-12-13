@@ -248,6 +248,11 @@ public class EB64Activity extends SDLActivity {
         super.onActivityResult(requestCode, resultCode, data);
     }
 
+    // SDLActivity logs a controller's raw key events through this.
+    public static void logInput(String message) {
+        DeviceLog.append("input(java): " + message);
+    }
+
     // Package-private: DeviceLog stamps it into the crash report.
     String getAndroidVersionName() {
         try {
