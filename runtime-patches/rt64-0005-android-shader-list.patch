@@ -1,0 +1,80 @@
+--- a/src/render/rt64_raster_shader_cache.h
++++ b/src/render/rt64_raster_shader_cache.h
+@@ -97,6 +97,13 @@
+         std::deque<ShaderDescription> missedQueue;
+         std::mutex missedMutex;
+ 
++        // The shaders a game asked for in earlier runs, kept at RT64_SHADER_LIST's path where that is set (the Android
++        // app sets it): each is submitted again when the cache is set up, built behind the menus before the game
++        // reaches what draws with it, and each new one is added to the file (loadShaderList(), submit()).
++        std::string shaderListPath;
++        std::mutex shaderListMutex;
++        bool loadingShaderList = false;
++
+         RasterShaderCache(uint32_t threadCount, uint32_t ubershaderThreadCount);
+         ~RasterShaderCache();
+         void setup(RenderDevice *device, RenderShaderFormat shaderFormat, const ShaderLibrary *shaderLibrary, const RenderMultisampling &multisampling);
+@@ -110,6 +117,7 @@
+         bool waitForPrebuild();
+         void prebuildForGame();
+         void learnPrebuild();
++        void loadShaderList();
+         void reportMissed(const ShaderDescription &desc);
+         bool buildMissed();
+         void destroyAll();
+--- a/src/render/rt64_raster_shader_cache.cpp
++++ b/src/render/rt64_raster_shader_cache.cpp
+@@ -194,6 +194,37 @@
+         }
+ 
+         startPrebuild();
++        loadShaderList();
++    }
++
++    void RasterShaderCache::loadShaderList() {
++        const char *path = getenv("RT64_SHADER_LIST");
++        if ((path == nullptr) || (path[0] == '\0') || !specializedShaders) {
++            return;
++        }
++
++        shaderListPath = path;
++        uint32_t count = 0;
++        if (FILE *file = fopen(path, "rb")) {
++            uint32_t entry[5];
++            loadingShaderList = true;
++            while (fread(entry, sizeof(entry), 1, file) == 1) {
++                ShaderDescription desc;
++                memset(&desc, 0, sizeof(desc));
++                desc.otherMode.L = entry[0];
++                desc.otherMode.H = entry[1];
++                desc.colorCombiner.L = entry[2];
++                desc.colorCombiner.H = entry[3];
++                desc.flags.value = entry[4];
++                submit(desc);
++                count++;
++            }
++
++            loadingShaderList = false;
++            fclose(file);
++        }
++
++        printf("RT64: %u shaders from earlier runs submitted to be built.\n", count);
+     }
+ 
+     // The prebuilt shaders are the ones a game recorded (?record-shaders), specialized when the program was built and
+@@ -669,6 +700,15 @@
+         }
+ 
+         // The spec constants' order: other mode L and H, color combiner L and H, flags.
++        if (!shaderListPath.empty() && !loadingShaderList) {
++            const std::unique_lock<std::mutex> listLock(shaderListMutex);
++            if (FILE *file = fopen(shaderListPath.c_str(), "ab")) {
++                const uint32_t entry[5] = { desc.otherMode.L, desc.otherMode.H, desc.colorCombiner.L, desc.colorCombiner.H, desc.flags.value };
++                fwrite(entry, sizeof(entry), 1, file);
++                fclose(file);
++            }
++        }
++
+         if (recordShaders) {
+             printf("rt64 shader: %08x %08x %08x %08x %08x\n", desc.otherMode.L, desc.otherMode.H, desc.colorCombiner.L, desc.colorCombiner.H, desc.flags.value);
+         }

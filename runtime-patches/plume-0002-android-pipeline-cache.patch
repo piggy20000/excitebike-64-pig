@@ -1,0 +1,163 @@
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -446,6 +446,17 @@
+         std::atomic<bool> lost = false;
+         LostDeviceTest lostTest;
+ 
++        // A pipeline cache kept on disk at PLUME_PIPELINE_CACHE's path, where that is set (the Android app sets it):
++        // a pipeline built in an earlier run comes from the driver's cache instead of a compile. Saved every few new
++        // pipelines, since a mobile app is often ended without ever reaching release().
++        VkPipelineCache pipelineCache = VK_NULL_HANDLE;
++        std::string pipelineCachePath;
++        std::atomic<uint32_t> pipelinesSinceCacheSave = 0;
++        std::mutex pipelineCacheSaveMutex;
++        void loadPipelineCache();
++        void pipelineCreated();
++        void savePipelineCache();
++
+         VulkanDevice(VulkanInterface *renderInterface, const std::string &preferredDeviceName);
+         ~VulkanDevice() override;
+         std::unique_ptr<RenderDescriptorSet> createDescriptorSet(const RenderDescriptorSetDesc &desc) override;
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -20,7 +20,9 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <mutex>
+ #include <string>
++#include <vector>
+ #include <unordered_map>
+ 
+ #if defined(__ANDROID__) && defined(ZELDA_ANDROID_ADRENOTOOLS)
+@@ -1846,7 +1848,10 @@
+         pipelineInfo.layout = pipelineLayout->vk;
+         pipelineInfo.stage = stageInfo;
+ 
+-        VkResult res = vkCreateComputePipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
++        VkResult res = vkCreateComputePipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
++        if (res == VK_SUCCESS) {
++            device->pipelineCreated();
++        }
+         if (res != VK_SUCCESS) {
+             fprintf(stderr,
+                 "vkCreateComputePipelines failed with error code 0x%X entry=%s workgroups=%ux%ux%u specConstants=%u.\n",
+@@ -2116,7 +2121,10 @@
+         pipelineInfo.layout = pipelineLayout->vk;
+         pipelineInfo.renderPass = renderPass;
+ 
+-        VkResult res = vkCreateGraphicsPipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
++        VkResult res = vkCreateGraphicsPipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
++        if (res == VK_SUCCESS) {
++            device->pipelineCreated();
++        }
+         if (res != VK_SUCCESS) {
+             fprintf(stderr,
+                 "vkCreateGraphicsPipelines failed with error code 0x%X stages=%u renderTargets=%u depth=%d sampleCount=0x%X.\n",
+@@ -5048,6 +5056,8 @@
+             return;
+         }
+ 
++        loadPipelineCache();
++
+         // Find the biggest device local memory available on the device.
+         VkDeviceSize memoryHeapSize = 0;
+         const VkPhysicalDeviceMemoryProperties *memoryProps = nullptr;
+@@ -5116,6 +5126,84 @@
+         release();
+     }
+ 
++    void VulkanDevice::loadPipelineCache() {
++        const char *path = getenv("PLUME_PIPELINE_CACHE");
++        if ((path == nullptr) || (path[0] == '\0')) {
++            return;
++        }
++
++        pipelineCachePath = path;
++        std::vector<char> data;
++        if (FILE *file = fopen(path, "rb")) {
++            fseek(file, 0, SEEK_END);
++            const long size = ftell(file);
++            fseek(file, 0, SEEK_SET);
++            if (size > 0) {
++                data.resize(size_t(size));
++                if (fread(data.data(), 1, data.size(), file) != data.size()) {
++                    data.clear();
++                }
++            }
++
++            fclose(file);
++        }
++
++        // The driver checks the data's header (vendor, device, driver and cache UUID) and ignores data that isn't its own.
++        VkPipelineCacheCreateInfo cacheInfo = {};
++        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
++        cacheInfo.initialDataSize = data.size();
++        cacheInfo.pInitialData = data.empty() ? nullptr : data.data();
++        VkResult res = vkCreatePipelineCache(vk, &cacheInfo, nullptr, &pipelineCache);
++        if (res != VK_SUCCESS) {
++            cacheInfo.initialDataSize = 0;
++            cacheInfo.pInitialData = nullptr;
++            res = vkCreatePipelineCache(vk, &cacheInfo, nullptr, &pipelineCache);
++        }
++
++        if (res != VK_SUCCESS) {
++            pipelineCache = VK_NULL_HANDLE;
++        }
++
++        fprintf(stdout, "Vulkan pipeline cache: %s, %zu bytes loaded.\n", (pipelineCache != VK_NULL_HANDLE) ? "on" : "failed", data.size());
++    }
++
++    void VulkanDevice::pipelineCreated() {
++        if ((pipelineCache != VK_NULL_HANDLE) && (++pipelinesSinceCacheSave >= 8)) {
++            savePipelineCache();
++        }
++    }
++
++    void VulkanDevice::savePipelineCache() {
++        if ((pipelineCache == VK_NULL_HANDLE) || pipelineCachePath.empty()) {
++            return;
++        }
++
++        const std::unique_lock<std::mutex> lock(pipelineCacheSaveMutex);
++        pipelinesSinceCacheSave = 0;
++        size_t size = 0;
++        if ((vkGetPipelineCacheData(vk, pipelineCache, &size, nullptr) != VK_SUCCESS) || (size == 0)) {
++            return;
++        }
++
++        std::vector<char> data(size);
++        if (vkGetPipelineCacheData(vk, pipelineCache, &size, data.data()) != VK_SUCCESS) {
++            return;
++        }
++
++        // Written beside and renamed over, so an app ended mid-write keeps the last whole cache.
++        const std::string tempPath = pipelineCachePath + ".tmp";
++        FILE *file = fopen(tempPath.c_str(), "wb");
++        if (file == nullptr) {
++            return;
++        }
++
++        const bool written = (fwrite(data.data(), 1, size, file) == size);
++        fclose(file);
++        if (written) {
++            rename(tempPath.c_str(), pipelineCachePath.c_str());
++        }
++    }
++
+     std::unique_ptr<RenderDescriptorSet> VulkanDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
+         return std::make_unique<VulkanDescriptorSet>(this, desc);
+     }
+@@ -5388,6 +5476,12 @@
+     void VulkanDevice::release() {
+         nullBuffer = nullptr; // force destruction before destroying allocator
+ 
++        if (pipelineCache != VK_NULL_HANDLE) {
++            savePipelineCache();
++            vkDestroyPipelineCache(vk, pipelineCache, nullptr);
++            pipelineCache = VK_NULL_HANDLE;
++        }
++
+         if (allocator != VK_NULL_HANDLE) {
+             vmaDestroyAllocator(allocator);
+             allocator = VK_NULL_HANDLE;

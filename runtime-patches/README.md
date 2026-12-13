@@ -28,3 +28,10 @@ per submodule, `<submodule>-<n>-<what>.patch`, numbered after that submodule's h
   workload trims its framebuffer pairs, projections and game calls (the page's `trimFramebufferPairs()`) and its draw
   data's vectors back to about their last use. Their capacity otherwise only ratchets up with play: on an Nvidia Shield
   the process grew from 0.6 to 1.1 GB in a race until the system ended it, and a desktop race's growth halved with it.
+- `plume-0002-android-pipeline-cache.patch`: a Vulkan pipeline cache kept on disk at `PLUME_PIPELINE_CACHE`'s path,
+  where that is set (the Android app sets it), saved every 8 new pipelines and at release: a pipeline built in an
+  earlier run comes from the driver's cache instead of a compile.
+- `rt64-0005-android-shader-list.patch`: the shaders a game asked for in earlier runs, kept at `RT64_SHADER_LIST`'s
+  path where that is set (the Android app sets it), submitted again when the shader cache is set up so they are built
+  behind the menus; each new one is added to the file. Together with the pipeline cache, what made the framerate
+  hitch on an Nvidia Shield the first time something was drawn is done before the game draws it, from the second run.

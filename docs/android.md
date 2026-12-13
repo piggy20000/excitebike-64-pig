@@ -17,6 +17,9 @@ Android activity.
   otherwise take player 1's port; a remote's D-pad still drives the menus as arrow keys. `SDLActivity` drops a controller's
   key release Android cancelled (`FLAG_CANCELED`): a Stadia controller's triggers make Android cancel the button held
   then, which stays held, and its real release comes later.
+- Kept between runs in the app's data folder: `vulkan_pipeline_cache.bin` (the driver's pipeline cache) and
+  `rt64_shaders.bin` (the shaders the game asked for), so a shader the game drew before is built behind the menus from
+  the driver's cache instead of compiled mid-race (`runtime-patches/` README).
 - `src/android/`: the JNI side of the activity (surface, sound, file picker, the log in
   `Android/data/nl.piggy.excitebike64/files/Excitebike64.log`) and a stub nativefiledialog.
 - `CMakeLists.txt`'s `ANDROID` branches: the game as `libmain.so`, RecompiledPatches/ as the desktop build wrote it,

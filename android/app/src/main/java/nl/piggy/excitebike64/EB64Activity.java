@@ -86,6 +86,10 @@ public class EB64Activity extends SDLActivity {
         nativeSetenv("APP_PROGRAM_PATH", programDir.getAbsolutePath());
         nativeSetenv("APP_FOLDER_PATH", appDataDir.getAbsolutePath());
         nativeSetenv("APP_NATIVE_LIBS_PATH", nativeModLibDir.getAbsolutePath());
+        // Kept between runs so shaders aren't compiled again each time (a hitch on the Shield's CPU each time a new
+        // one is drawn): the driver's pipeline cache (plume) and the list of shaders the game asked for (RT64).
+        nativeSetenv("PLUME_PIPELINE_CACHE", new File(appDataDir, "vulkan_pipeline_cache.bin").getAbsolutePath());
+        nativeSetenv("RT64_SHADER_LIST", new File(appDataDir, "rt64_shaders.bin").getAbsolutePath());
         // The Back key (a Shield controller's back button, the remote's back) reaches the
         // game as a key instead of closing the app. Leave with Home.
         nativeSetenv("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
