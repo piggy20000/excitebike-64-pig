@@ -1,0 +1,181 @@
+--- a/src/hle/rt64_workload.h
++++ b/src/hle/rt64_workload.h
+@@ -15,6 +15,18 @@
+ #include "shared/rt64_rsp_viewport.h"
+ 
+ #include "rt64_command_warning.h"
++
++// A workload slot is reused, and each vector it refills keeps the capacity its largest use gave it, at every index of
++// its framebuffer pairs, their projections and their game calls: memory that only ratchets up with play. On a page and
++// on Android, where memory is short (an Nvidia Shield's process was ended by the system 3-11 minutes into play, its
++// memory grown from 0.6 to 1.1 GB, half of it in such vectors), each is trimmed back to about its last use instead.
++#ifndef RT64_TRIM_WORKLOADS
++#   if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
++#       define RT64_TRIM_WORKLOADS 1
++#   else
++#       define RT64_TRIM_WORKLOADS 0
++#   endif
++#endif
+ #include "rt64_draw_call.h"
+ #include "rt64_framebuffer_changes.h"
+ #include "rt64_framebuffer_manager.h"
+@@ -250,7 +262,7 @@
+         } extended;
+ 
+         void reset();
+-#   if defined(__EMSCRIPTEN__)
++#   if RT64_TRIM_WORKLOADS
+         void trimFramebufferPairs();
+ #   endif
+         void resetDrawData();
+--- a/src/hle/rt64_workload.cpp
++++ b/src/hle/rt64_workload.cpp
+@@ -13,7 +13,7 @@
+ 
+     // Workload
+ 
+-#if defined(__EMSCRIPTEN__)
++#if RT64_TRIM_WORKLOADS
+     // Shrinks a vector a workload refills whenever it holds more than twice what the workload's last use of it needed,
+     // and some to spare.
+     template<typename T>
+@@ -49,7 +49,7 @@
+ #endif
+ 
+     void Workload::reset() {
+-#   if defined(__EMSCRIPTEN__)
++#   if RT64_TRIM_WORKLOADS
+         trimFramebufferPairs();
+ #   endif
+         submissionFrame = 0;
+@@ -81,59 +81,78 @@
+         resetWorldOutputBuffers();
+     }
+ 
++#if RT64_TRIM_WORKLOADS
++    // Empties a vector of the workload's draw data, and gives back its memory when it holds more than twice what this
++    // use of it needed, and some to spare (RT64_TRIM_WORKLOADS).
++    template<typename T>
++    static void clearDrawVector(std::vector<T> &vector) {
++        const size_t used = vector.size();
++        vector.clear();
++        if (vector.capacity() > (used * 2 + 1024)) {
++            vector.shrink_to_fit();
++            vector.reserve(used);
++        }
++    }
++#else
++    template<typename T>
++    static void clearDrawVector(std::vector<T> &vector) {
++        vector.clear();
++    }
++#endif
++
+     void Workload::resetDrawData() {
+-        drawData.posFloats.clear();
+-        drawData.velFloats.clear();
+-        drawData.tcFloats.clear();
+-        drawData.tcVelFloats.clear();
+-        drawData.normColBytes.clear();
+-        drawData.viewProjIndices.clear();
+-        drawData.worldIndices.clear();
+-        drawData.fogIndices.clear();
+-        drawData.lightIndices.clear();
+-        drawData.lightCounts.clear();
+-        drawData.lookAtIndices.clear();
+-        drawData.faceIndices.clear();
+-        drawData.modifyPosUints.clear();
+-        drawData.rdpParams.clear();
+-        drawData.extraParams.clear();
+-        drawData.renderParams.clear();
+-        drawData.posTransformed.clear();
+-        drawData.posScreen.clear();
+-        drawData.rdpTiles.clear();
+-        drawData.lerpRdpTiles.clear();
+-        drawData.gpuTiles.clear();
+-        drawData.callTiles.clear();
+-        drawData.rspViewports.clear();
+-        drawData.viewportClipRatios.clear();
+-        drawData.viewportOrigins.clear();
+-        drawData.rspFog.clear();
+-        drawData.rspLights.clear();
+-        drawData.rspLookAt.clear();
+-        drawData.lerpRspLookAt.clear();
+-        drawData.loadOperations.clear();
+-        drawData.worldTransforms.clear();
+-        drawData.viewTransforms.clear();
+-        drawData.projTransforms.clear();
+-        drawData.viewProjTransforms.clear();
+-        drawData.modViewTransforms.clear();
+-        drawData.modProjTransforms.clear();
+-        drawData.modViewProjTransforms.clear();
+-        drawData.prevViewTransforms.clear();
+-        drawData.prevProjTransforms.clear();
+-        drawData.prevViewProjTransforms.clear();
+-        drawData.lerpWorldTransforms.clear();
+-        drawData.prevWorldTransforms.clear();
+-        drawData.invTWorldTransforms.clear();
+-        drawData.triPosFloats.clear();
+-        drawData.triTcFloats.clear();
+-        drawData.triColorFloats.clear();
+-        drawData.transformGroups.clear();
+-        drawData.worldTransformGroups.clear();
+-        drawData.viewProjTransformGroups.clear();
+-        drawData.worldTransformSegmentedAddresses.clear();
+-        drawData.worldTransformPhysicalAddresses.clear();
+-        drawData.worldTransformVertexIndices.clear();
++        clearDrawVector(drawData.posFloats);
++        clearDrawVector(drawData.velFloats);
++        clearDrawVector(drawData.tcFloats);
++        clearDrawVector(drawData.tcVelFloats);
++        clearDrawVector(drawData.normColBytes);
++        clearDrawVector(drawData.viewProjIndices);
++        clearDrawVector(drawData.worldIndices);
++        clearDrawVector(drawData.fogIndices);
++        clearDrawVector(drawData.lightIndices);
++        clearDrawVector(drawData.lightCounts);
++        clearDrawVector(drawData.lookAtIndices);
++        clearDrawVector(drawData.faceIndices);
++        clearDrawVector(drawData.modifyPosUints);
++        clearDrawVector(drawData.rdpParams);
++        clearDrawVector(drawData.extraParams);
++        clearDrawVector(drawData.renderParams);
++        clearDrawVector(drawData.posTransformed);
++        clearDrawVector(drawData.posScreen);
++        clearDrawVector(drawData.rdpTiles);
++        clearDrawVector(drawData.lerpRdpTiles);
++        clearDrawVector(drawData.gpuTiles);
++        clearDrawVector(drawData.callTiles);
++        clearDrawVector(drawData.rspViewports);
++        clearDrawVector(drawData.viewportClipRatios);
++        clearDrawVector(drawData.viewportOrigins);
++        clearDrawVector(drawData.rspFog);
++        clearDrawVector(drawData.rspLights);
++        clearDrawVector(drawData.rspLookAt);
++        clearDrawVector(drawData.lerpRspLookAt);
++        clearDrawVector(drawData.loadOperations);
++        clearDrawVector(drawData.worldTransforms);
++        clearDrawVector(drawData.viewTransforms);
++        clearDrawVector(drawData.projTransforms);
++        clearDrawVector(drawData.viewProjTransforms);
++        clearDrawVector(drawData.modViewTransforms);
++        clearDrawVector(drawData.modProjTransforms);
++        clearDrawVector(drawData.modViewProjTransforms);
++        clearDrawVector(drawData.prevViewTransforms);
++        clearDrawVector(drawData.prevProjTransforms);
++        clearDrawVector(drawData.prevViewProjTransforms);
++        clearDrawVector(drawData.lerpWorldTransforms);
++        clearDrawVector(drawData.prevWorldTransforms);
++        clearDrawVector(drawData.invTWorldTransforms);
++        clearDrawVector(drawData.triPosFloats);
++        clearDrawVector(drawData.triTcFloats);
++        clearDrawVector(drawData.triColorFloats);
++        clearDrawVector(drawData.transformGroups);
++        clearDrawVector(drawData.worldTransformGroups);
++        clearDrawVector(drawData.viewProjTransformGroups);
++        clearDrawVector(drawData.worldTransformSegmentedAddresses);
++        clearDrawVector(drawData.worldTransformPhysicalAddresses);
++        clearDrawVector(drawData.worldTransformVertexIndices);
+         drawData.viewportClipRatios.push_back(1);
+         drawData.viewportClipRatios.push_back(1);
+         drawData.viewportClipRatios.push_back(-1);

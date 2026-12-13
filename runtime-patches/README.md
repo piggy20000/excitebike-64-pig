@@ -24,3 +24,7 @@ per submodule, `<submodule>-<n>-<what>.patch`, numbered after that submodule's h
   Resolution Original 2x. The drivers give plume no present timing, and RT64's frames interpolated to the display's
   rate flickered and juddered on an Nvidia Shield; at the screen's resolution (1080p) the Shield stalled whole
   minutes into play, races with several riders most of all, with memory to spare: by all signs its GPU overloaded.
+- `rt64-0004-android-trim-workloads.patch`: `RT64_TRIM_WORKLOADS`, on for Android as well as the page: a reused
+  workload trims its framebuffer pairs, projections and game calls (the page's `trimFramebufferPairs()`) and its draw
+  data's vectors back to about their last use. Their capacity otherwise only ratchets up with play: on an Nvidia Shield
+  the process grew from 0.6 to 1.1 GB in a race until the system ended it, and a desktop race's growth halved with it.
