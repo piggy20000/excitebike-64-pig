@@ -14,7 +14,9 @@ Android activity.
   order), keeps the Back key from closing the app (`SDL_ANDROID_TRAP_BACK_BUTTON`; Home leaves it), and pauses the
   sound while the app is in the background. `org/libsdl/app` is SDL 2.32.10's Java side: `SDLControllerManager`
   takes only real controllers as joysticks, not a TV remote or the Shield's virtual input devices, which would
-  otherwise take player 1's port; a remote's D-pad still drives the menus as arrow keys.
+  otherwise take player 1's port; a remote's D-pad still drives the menus as arrow keys. `SDLActivity` drops a controller's
+  key release Android cancelled (`FLAG_CANCELED`): a Stadia controller's triggers make Android cancel the button held
+  then, which stays held, and its real release comes later.
 - `src/android/`: the JNI side of the activity (surface, sound, file picker, the log in
   `Android/data/nl.piggy.excitebike64/files/Excitebike64.log`) and a stub nativefiledialog.
 - `CMakeLists.txt`'s `ANDROID` branches: the game as `libmain.so`, RecompiledPatches/ as the desktop build wrote it,

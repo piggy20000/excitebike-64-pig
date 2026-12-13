@@ -1346,7 +1346,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         if (SDLControllerManager.isDeviceSDLJoystick(deviceId)) {
             // Excitebike 64: each key a controller sends, as Android gives it, to the log (a held A was seen to be
             // released whenever another button changed, on a Stadia controller on a Shield).
-            nl.piggy.excitebike64.EB64Activity.logInput("key " + KeyEvent.keyCodeToString(keyCode)
+            if (event.getRepeatCount() == 0) nl.piggy.excitebike64.EB64Activity.logInput("key " + KeyEvent.keyCodeToString(keyCode)
                 + " action=" + event.getAction() + " flags=0x" + Integer.toHexString(event.getFlags())
                 + " repeat=" + event.getRepeatCount() + " scan=" + event.getScanCode()
                 + " t=" + event.getEventTime() + " dev=" + deviceId + " src=0x" + Integer.toHexString(source));
@@ -1356,6 +1356,13 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     return true;
                 }
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                // Excitebike 64: a release Android cancelled is not the player's. A Stadia controller's trigger also
+                // sends a key of its own, and Android then cancels the button held at that moment (an ACTION_UP with
+                // FLAG_CANCELED), though it stays held: its real release comes later, as a plain ACTION_UP. Passed on,
+                // the cancelled one let go of a held A (the throttle) whenever a trigger was pressed.
+                if ((event.getFlags() & KeyEvent.FLAG_CANCELED) != 0) {
+                    return true;
+                }
                 if (SDLControllerManager.onNativePadUp(deviceId, keyCode) == 0) {
                     return true;
                 }
