@@ -122,6 +122,9 @@ ultramodern::input::connected_device_info_t get_connected_device_info(int contro
 }
 
 SDL_Window* window;
+#ifdef __ANDROID__
+static int log_input_event(void*, SDL_Event* event);
+#endif
 // --window <w>x<h>: the size the window opens at.
 static int window_width = 1600;
 static int window_height = 1200;
@@ -151,6 +154,20 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
     if (SDL_Surface* icon = SDL_LoadBMP_RW(SDL_RWFromConstMem(window_icon_bmp, (int)window_icon_bmp_size), 1)) {
         SDL_SetWindowIcon(window, icon);
         SDL_FreeSurface(icon);
+    }
+#endif
+
+#if defined(__ANDROID__)
+    // The log (Android/data/<package>/files/Excitebike64.log) gets each controller as SDL opens it and each of its
+    // button presses and releases, and the keys a pad's buttons may also send: to see why a button seemed not to hold.
+    SDL_AddEventWatch(log_input_event, nullptr);
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        char guid[64] = {};
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), guid, sizeof(guid));
+        char* mapping = SDL_GameControllerMappingForDeviceIndex(i);
+        printf("input: joystick %d '%s' guid %s gamecontroller %d mapping %s\n", i, SDL_JoystickNameForIndex(i), guid,
+            SDL_IsGameController(i) ? 1 : 0, (mapping != nullptr) ? mapping : "(none)");
+        SDL_free(mapping);
     }
 #endif
 
@@ -365,6 +382,52 @@ void reset_audio(uint32_t output_freq) {
 }
 
 #ifdef __ANDROID__
+static int log_input_event(void*, SDL_Event* event) {
+    switch (event->type) {
+    case SDL_CONTROLLERDEVICEADDED: {
+        char guid[64] = {};
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(event->cdevice.which), guid, sizeof(guid));
+        char* mapping = SDL_GameControllerMappingForDeviceIndex(event->cdevice.which);
+        printf("input: controller %d '%s' guid %s mapping %s\n", event->cdevice.which,
+            SDL_GameControllerNameForIndex(event->cdevice.which), guid, (mapping != nullptr) ? mapping : "(none)");
+        SDL_free(mapping);
+        break;
+    }
+    case SDL_CONTROLLERDEVICEREMOVED:
+        printf("input: controller instance %d removed\n", event->cdevice.which);
+        break;
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP:
+        printf("input: %u ms pad %d %s %s\n", event->cbutton.timestamp, event->cbutton.which,
+            SDL_GameControllerGetStringForButton((SDL_GameControllerButton)event->cbutton.button),
+            (event->type == SDL_CONTROLLERBUTTONDOWN) ? "down" : "up");
+        break;
+    case SDL_CONTROLLERAXISMOTION:
+        // Only the triggers, and only as they cross halfway.
+        if (event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+            static bool pressed[2] = {};
+            const int t = (event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) ? 0 : 1;
+            const bool now = event->caxis.value > 16384;
+            if (now != pressed[t]) {
+                pressed[t] = now;
+                printf("input: %u ms pad %d %s %s\n", event->caxis.timestamp, event->caxis.which,
+                    t == 0 ? "lefttrigger" : "righttrigger", now ? "down" : "up");
+            }
+        }
+        break;
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+        if (event->key.repeat == 0) {
+            printf("input: %u ms key %s %s\n", event->key.timestamp, SDL_GetScancodeName(event->key.keysym.scancode),
+                (event->type == SDL_KEYDOWN) ? "down" : "up");
+        }
+        break;
+    default:
+        break;
+    }
+    return 1;
+}
+
 // Android (src/android/android_lifecycle.cpp, from EB64Activity's onPause/onResume): the device is paused and emptied
 // while the app is in the background, or the AudioTrack starves and repeats its last buffer, a hiss on coming back.
 extern "C" void eb_audio_set_active(bool active) {
