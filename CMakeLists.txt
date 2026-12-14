@@ -188,8 +188,13 @@ eb_apply_patches()
 # On Android RT64 binds each draw's textures in a set of its own (RT64_PER_DRAW_TEXTURES, as on WebGPU) instead of
 # indexing one array of the whole texture cache: Android drivers take such an array only at a fixed size, and the
 # game's texture cache outgrew 1024 within its first seconds, the write past the array's end crashing the GPU thread.
+# Android: RT64's workload queue of 8, not the 64 RT64_GAME_FRAME_WORKLOADS gives. Each workload keeps the buffers its
+# biggest frame took, and the game draws a frame in few: on the desktop a race held about 500 MB less with 8 and drew
+# every frame whole, and an Nvidia Shield's process, at 0.4-0.65 GB of its 3 GB, was ended by the system when other
+# apps left it less room. Everywhere, for RecompFrontend's renderer includes RT64's headers too.
 if (ANDROID)
     set(RT64_PER_DRAW_TEXTURES ON CACHE BOOL "" FORCE)
+    add_compile_definitions(WORKLOAD_QUEUE_SIZE=8)
 endif()
 if (ANDROID AND NOT TARGET nfd)
     add_library(nfd STATIC ${CMAKE_SOURCE_DIR}/src/android/nfd_android_stub.cpp)
